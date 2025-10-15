@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Walmart Sales Analysis Dashboard</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 0;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #2c3e50;
+            text-align: center;
+            margin-bottom: 30px;
+        }
+        .chart-container {
+            margin: 30px 0;
+            padding: 20px;
+            background: white;
+            border-radius: 8px;
+            box-shadow: 0 1px 5px rgba(0,0,0,0.1);
+        }
+        canvas {
+            max-height: 400px;
+        }
+        .description {
+            background: #e8f4f8;
+            padding: 15px;
+            border-radius: 5px;
+            margin: 15px 0;
+            border-left: 4px solid #3498db;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🏪 Walmart Sales Analysis Dashboard</h1>
+        
+        <div class="description">
+            <h3>📊 What You're Seeing:</h3>
+            <p>This dashboard shows Walmart sales patterns. <strong>Chart A</strong> shows how total sales change month by month. <strong>Chart B</strong> shows how temperature affects weekly sales - each dot is one week, and the colored bars show average sales for different temperature ranges.</p>
+        </div>
+
+        <!-- Controls: store selector -->
+        <div class="chart-container">
+            <h2>🏬 Top Stores</h2>
+            <label for="startDate">Start date:</label>
+            <input id="startDate" type="date">
+            <label for="endDate">End date:</label>
+            <input id="endDate" type="date">
+            <label for="categorySelect">Category:</label>
+            <select id="categorySelect"><option value="">All</option></select>
+            <br>
+            <label for="storeSelect">Select store (to show trend):</label>
+            <select id="storeSelect"></select>
+            <canvas id="topStoresChart" style="margin-top:16px"></canvas>
+        </div>
+
+        <!-- Chart A: Monthly Sales Trend -->
+        <div class="chart-container">
+            <h2>📈 Chart A: Monthly Total Sales Trend</h2>
+            <canvas id="monthlySalesChart"></canvas>
+        </div>
+
+        <!-- KPI Cards -->
+        <div class="chart-container" id="kpiContainer">
+            <h2>📌 Key Performance Indicators</h2>
+            <div id="kpis" style="display:flex;gap:16px;flex-wrap:wrap">
+                <div style="background:#fff;padding:12px;border-radius:6px;box-shadow:0 1px 4px rgba(0,0,0,0.05)">Total Revenue<br><strong id="kpiTotal">$0</strong></div>
+                <div style="background:#fff;padding:12px;border-radius:6px;box-shadow:0 1px 4px rgba(0,0,0,0.05)">Avg Weekly<br><strong id="kpiWeekly">$0</strong></div>
+                <div style="background:#fff;padding:12px;border-radius:6px;box-shadow:0 1px 4px rgba(0,0,0,0.05)">Transactions<br><strong id="kpiTx">0</strong></div>
+            </div>
+        </div>
+
+        <!-- Region chart and category timeseries -->
+        <div class="chart-container">
+            <h2>🗺️ Revenue by Region</h2>
+            <canvas id="regionChart"></canvas>
+        </div>
+
+        <div class="chart-container">
+            <h2>📊 Category Revenue Time Series</h2>
+            <canvas id="categoryTimeseries"></canvas>
+        </div>
+
+        <!-- Chart B: Sales vs Temperature -->
+        <div class="chart-container">
+            <h2>🌡️ Chart B: Weekly Sales vs Temperature</h2>
+            <canvas id="tempSalesChart"></canvas>
+        </div>
+
+        <!-- Chart D: Revenue by Category -->
+        <div class="chart-container">
+            <h2>🧾 Revenue by Category</h2>
+            <canvas id="categoryChart"></canvas>
+        </div>
+
+        <!-- Chart E: Top Products -->
+        <div class="chart-container">
+            <h2>⭐ Top Products</h2>
+            <canvas id="topProductsChart"></canvas>
+        </div>
+    </div>
+
+    <script>
+        // Load CSV data using Fetch API
+        async function loadCSV(url) {
+            const response = await fetch(url);
+            const text = await response.text();
+            const lines = text.split('\n');
+            const headers = lines[0].split(',');
+            
+            const data = [];
+            for (let i = 1; i < lines.length; i++) {
+                if (lines[i].trim() === '') continue;
+                const values = lines[i].split(',');
+                const row = {};
+                headers.forEach((header, index) => {
+                    row[header.trim()] = values[index] ? values[index].trim() : '';
+                });
+                data.push(row);
+            }
+            return data;
+        }
+
+        // Initialize charts when page loads
+        async function initializeCharts() {
+            try {
+                // Try API endpoints first (Flask), fallback to CSV if API is not reachable
+                async function tryApi(path) {
+                    try {
+                        const res = await fetch(path);
+                        if (!res.ok) throw new Error('no api');
+                        return await res.json();
+                    } catch (e) {
+                        return null;
+                    }
+                }
+
+                let monthlyData = await tryApi('/monthly');
+                let tempData = await tryApi('/weekly_temp');
+                let avgTempData = await tryApi('/avg_temp');
+
+                if (!monthlyData) monthlyData = await loadCSV('monthly_sales.csv');
+                if (!tempData) tempData = await loadCSV('temp_sales.csv');
+                if (!avgTempData) avgTempData = await loadCSV('avg_temp_sales.csv');
+
+                // Chart A: Monthly Sales Trend (Line Chart)
+                const monthlyCtx = document.getElementById('monthlySalesChart').getContext('2d');
+                // normalize monthly data keys (support API and CSV shapes)
+                    const monthlyLabels = monthlyData.map(row => row.Month || row.month);
+                    const monthlyValues = monthlyData.map(row => Number(row.Total_Sales || row.total_sales || row.total_sales));
+                let monthlyChart = new Chart(monthlyCtx, {
+                    type: 'line',
+                    data: {
+                        labels: monthlyLabels,
+                        datasets: [{
+                            label: 'Total Monthly Sales ($)',
+                            data: monthlyValues,
+                            borderColor: '#3498db',
+                            backgroundColor: 'rgba(52, 152, 219, 0.1)',
+                            borderWidth: 3,
+                            fill: true,
+                            tension: 0.4
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        plugins: {
+                            title: {
+                                display: true,
+                                text: 'How Total Sales Change Over Time'
+                            },
+                            tooltip: {
+                                callbacks: {
+                                    label: function(context) {
+                                        return `Sales: $${context.parsed.y.toLocaleString()}`;
+                                    }
+                                }
+                            }
+                        },
+                        scales: {
+                            y: {
+                                beginAtZero: false,
+                                title: {
+                                    display: true,
+                                    text: 'Total Sales ($)'
+                                },
+                                ticks: {
+                                    callback: function(value) {
+                                        return '$' + (value/1000000).toFixed(1) + 'M';
+                                    }
+                                }
+                            },
+                            x: {
+                                title: {
+                                    display: true,
+                                    text: 'Month'
+                                }
+                            }
+                        }
+                    }
+                });
+
+                // Chart B: Sales vs Temperature (Scatter + Bar Chart)
+                const tempCtx = document.getElementById('tempSalesChart').getContext('2d');
+                
+                // Create scatter plot data
+                const scatterData = tempData.map(row => ({
+                    x: parseFloat(row.Temperature),
+                    y: parseFloat(row.Weekly_Sales)
+                }));
+
+                // Create bar data for temperature categories
+                const categoryOrder = ['Very Cold', 'Cold', 'Moderate', 'Warm', 'Hot'];
+                const barData = categoryOrder.map(cat => {
+                    const found = avgTempData.find(row => row.Temp_Category === cat);
+                    return found ? parseFloat(found.Avg_Sales) : 0;
+                });
+
+                new Chart(tempCtx, {
+                    type: 'scatter',
+                    data: {
+                        datasets: [
+                            {
+                                label: 'Weekly Sales (each dot = 1 week)',
+                                data: scatterData,
+                                backgroundColor: 'rgba(52, 152, 219, 0.6)',
+                                pointRadius: 4,
+                                yAxisID: 'y'
+                            },
+                            {
+                                label: 'Average Sales by Temp Range',
+                                data: avgTempData.map(row => ({
+                                    x: getCategoryCenter(row.Temp_Category),
+                                    y: parseFloat(row.Avg_Sales)
+                                })),
+                                type: 'bar',
+                                backgroundColor: 'rgba(231, 76, 60, 0.7)',
+                                yAxisID: 'y',
+                                barPercentage: 0.6
+                            }
+                        ]
+                    },
+                    options: {
+                        responsive: true,
+                        plugins: {
+                            title: {
+                                display: true,
+                                text: 'How Temperature Affects Weekly Sales'
+                            },
+                            tooltip: {
+                                callbacks: {
+                                    label: function(context) {
+                                        if (context.datasetIndex === 0) {
+                                            return `Weekly: $${context.parsed.y.toLocaleString()}`;
+                                        } else {
+                                            return `Avg: $${context.parsed.y.toLocaleString()}`;
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        scales: {
+                            y: {
+                                beginAtZero: false,
+                                title: {
+                                    display: true,
+                                    text: 'Weekly Sales ($)'
+                                },
+                                ticks: {
+                                    callback: function(value) {
+                                        return '$' + (value/1000).toFixed(0) + 'K';
+                                    }
+                                }
+                            },
+                            x: {
+                                title: {
+                                    display: true,
+                                    text: 'Temperature (°F)'
+                                },
+                                ticks: {
+                                    callback: function(value) {
+                                        const categories = {
+                                            15: 'Very Cold',
+                                            40: 'Cold', 
+                                            60: 'Moderate',
+                                            77.5: 'Warm',
+                                            92.5: 'Hot'
+                                        };
+                                        return categories[value] || value + '°F';
+                                    }
+                                }
+                            }
+                        }
+                    }
+                });
+
+                // Chart C: Top stores (bar) and store trend selector
+                const topCtx = document.getElementById('topStoresChart').getContext('2d');
+
+                // fetch top stores from API or compute from CSV if missing
+                async function fetchTopStores() {
+                    try {
+                        const res = await fetch('/top_stores');
+                        if (!res.ok) throw new Error('no api');
+                        return await res.json();
+                    } catch (e) {
+                        // fallback: compute top stores from monthlyData if available
+                        if (typeof monthlyData !== 'undefined' && monthlyData.length) {
+                            // Not implemented: fallback quick-calc would go here
+                            return [];
+                        }
+                        return [];
+                    }
+                }
+
+                // populate category selector
+                const cats = await fetch('/revenue_by_category').then(r => r.ok ? r.json() : []);
+                const categorySelect = document.getElementById('categorySelect');
+                cats.forEach(c => {
+                    const o = document.createElement('option');
+                    o.value = c.category;
+                    o.text = `${c.category} — $${Number(c.total_revenue).toLocaleString()}`;
+                    categorySelect.appendChild(o);
+                });
+
+                const topStores = await fetchTopStores();
+
+                // populate store selector
+                const storeSelect = document.getElementById('storeSelect');
+                topStores.forEach(row => {
+                    const opt = document.createElement('option');
+                    opt.value = row.store_sk;
+                    opt.text = `Store ${row.store_id} — $${Number(row.total_revenue).toLocaleString()}`;
+                    storeSelect.appendChild(opt);
+                });
+
+                const topChart = new Chart(topCtx, {
+                    type: 'bar',
+                    data: {
+                        labels: topStores.map(r => `Store ${r.store_id}`),
+                        datasets: [{
+                            label: 'Total Revenue',
+                            data: topStores.map(r => Number(r.total_revenue)),
+                            backgroundColor: 'rgba(46, 204, 113, 0.8)'
+                        }]
+                    },
+                    options: {
+                        plugins: { title: { display: true, text: 'Top Stores by Revenue' } },
+                        scales: { y: { ticks: { callback: v => '$' + (v/1000).toFixed(0) + 'K' } } }
+                    }
+                });
+
+                // initialize regionChart and categoryTimeseries with empty data so polling can update them
+                const regionCtx = document.getElementById('regionChart').getContext('2d');
+                const regionChart = new Chart(regionCtx, {
+                    type: 'bar',
+                    data: { labels: [], datasets: [{ label: 'Revenue', data: [], backgroundColor: 'rgba(52,152,219,0.8)'}] },
+                    options: { plugins: { title: { display: true, text: 'Revenue by Region' } }, scales: { y: { ticks: { callback: v => '$' + (v/1000).toFixed(0) + 'K' } } } }
+                });
+
+                const catTimeCtx = document.getElementById('categoryTimeseries').getContext('2d');
+                const categoryTimeseries = new Chart(catTimeCtx, {
+                    type: 'line',
+                    data: { labels: [], datasets: [] },
+                    options: { plugins: { title: { display: true, text: 'Category Revenue Over Time' } }, responsive: true }
+                });
+
+                // when a store is chosen, fetch its trend
+                storeSelect.addEventListener('change', async (e) => {
+                    const sk = e.target.value;
+                    if (!sk) return;
+                    try {
+                        const res = await fetch(`/store_trend/${sk}`);
+                        const series = await res.json();
+                        // show the trend in Chart A by replacing dataset
+                            monthlyChart.data.labels = series.map(r => r.month || r.Month);
+                            monthlyChart.data.datasets[0].data = series.map(r => Number(r.total_sales || r.Total_Sales || r.total_sales));
+                        monthlyChart.update();
+                    } catch (err) {
+                        console.error('failed to load store trend', err);
+                    }
+                });
+
+                // when filters change, reload top stores and top products
+                async function reloadFiltered() {
+                    const s = document.getElementById('startDate').value;
+                    const e = document.getElementById('endDate').value;
+                    const cat = document.getElementById('categorySelect').value || null;
+                    // reload top stores
+                    const res = await fetch(`/top_stores?limit=10&start_date=${s || ''}&end_date=${e || ''}&category=${cat || ''}`);
+                    const newTop = await res.json();
+                    topChart.data.labels = newTop.map(r => `Store ${r.store_id}`);
+                    topChart.data.datasets[0].data = newTop.map(r => Number(r.total_revenue));
+                    topChart.update();
+
+                    // reload top products
+                    const prodRes = await fetch(`/best_products?limit=10&start_date=${s || ''}&end_date=${e || ''}`);
+                    const newProds = await prodRes.json();
+                    prodChart.data.labels = newProds.map(p => p.product_name);
+                    prodChart.data.datasets[0].data = newProds.map(p => Number(p.qty_sold));
+                    prodChart.update();
+                }
+
+                document.getElementById('startDate').addEventListener('change', reloadFiltered);
+                document.getElementById('endDate').addEventListener('change', reloadFiltered);
+                document.getElementById('categorySelect').addEventListener('change', reloadFiltered);
+
+                // Chart D: Revenue by Category
+                const catCtx = document.getElementById('categoryChart').getContext('2d');
+                let categories = await fetch('/revenue_by_category').then(r => r.ok ? r.json() : []);
+                const catChart = new Chart(catCtx, {
+                    type: 'pie',
+                    data: {
+                        labels: categories.map(c => c.category),
+                        datasets: [{
+                            data: categories.map(c => Number(c.total_revenue)),
+                            backgroundColor: ['#3498db','#e74c3c','#2ecc71','#9b59b6','#f1c40f']
+                        }]
+                    },
+                    options: { plugins: { title: { display: true, text: 'Revenue by Category' } } }
+                });
+
+                // Chart E: Top products
+                const prodCtx = document.getElementById('topProductsChart').getContext('2d');
+                let topProducts = await fetch('/best_products?limit=10').then(r => r.ok ? r.json() : []);
+                const prodChart = new Chart(prodCtx, {
+                    type: 'bar',
+                    data: {
+                        labels: topProducts.map(p => p.product_name),
+                        datasets: [{ label: 'Qty Sold', data: topProducts.map(p => Number(p.qty_sold)), backgroundColor: 'rgba(52,152,219,0.8)' }]
+                    },
+                    options: { plugins: { title: { display: true, text: 'Top Products by Quantity Sold' } }, scales: { y: { beginAtZero: true } } }
+                });
+
+                // Helper function to position temperature categories on x-axis
+                function getCategoryCenter(category) {
+                    const centers = {
+                        'Very Cold': 15,
+                        'Cold': 40,
+                        'Moderate': 60,
+                        'Warm': 77.5,
+                        'Hot': 92.5
+                    };
+                    return centers[category] || 0;
+                }
+
+            } catch (error) {
+                console.error('Error loading charts:', error);
+                alert('Error loading data. Make sure you ran the Python script first!');
+            }
+        }
+
+        // Start everything when page loads
+        document.addEventListener('DOMContentLoaded', initializeCharts);
+
+        // Polling: update KPIs and region/category charts every 30 seconds
+        async function updateKpisAndCharts() {
+            try {
+                const k = await fetch('/kpi_summary').then(r => r.ok ? r.json() : {});
+                document.getElementById('kpiTotal').innerText = '$' + Number(k.total_revenue || 0).toLocaleString();
+                document.getElementById('kpiWeekly').innerText = '$' + Number(k.avg_weekly_revenue || 0).toLocaleString();
+                document.getElementById('kpiTx').innerText = Number(k.total_transactions || 0).toLocaleString();
+
+                const region = await fetch('/revenue_by_region').then(r => r.ok ? r.json() : []);
+                regionChart.data.labels = region.map(r => r.region);
+                regionChart.data.datasets[0].data = region.map(r => Number(r.total_revenue));
+                regionChart.update();
+
+                const times = await fetch('/revenue_timeseries?group_by=category&limit=24').then(r => r.ok ? r.json() : []);
+                // transform times into datasets per category
+                const months = [...new Set(times.map(t => t.month))];
+                const groups = {};
+                times.forEach(t => {
+                    if (!groups[t.group_name]) groups[t.group_name] = {};
+                    groups[t.group_name][t.month] = Number(t.total_revenue);
+                });
+                categoryTimeseries.data.labels = months;
+                categoryTimeseries.data.datasets = Object.keys(groups).map((g,i) => ({
+                    label: g,
+                    data: months.map(m => groups[g][m] || 0),
+                    borderColor: ['#3498db','#e74c3c','#2ecc71','#9b59b6','#f1c40f'][i%5],
+                    fill: false
+                }));
+                categoryTimeseries.update();
+            } catch (err) {
+                console.error('Polling update failed', err);
+            }
+        }
+
+        // start polling after initial load
+        setInterval(updateKpisAndCharts, 30000);
+    </script>
+</body>
+</html>

@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Run tests
+        run: |
+          python -m pytest -q
+
+      - name: Run ETL into temp DB (artifact)
+        run: |
+          python -c "import tempfile, os; tmp=tempfile.NamedTemporaryFile(suffix='.db', delete=False); print(tmp.name); tmp.close(); os.environ['ETL_DB']=tmp.name; from python.etl import run_etl; run_etl(db_path=tmp.name); print('db created', tmp.name)"
+      - name: Upload ETL DB artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: etl-db
+          path: '*.db'
